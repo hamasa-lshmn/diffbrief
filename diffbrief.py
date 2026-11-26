@@ -1,0 +1,271 @@
+"""diffbrief - turn a git diff into a short human review brief. Deterministic, offline, no API key."""
+import re, sys, json, html as html_mod
+from collections import OrderedDict
+
+LANG_BY_EXT = {".py": "python", ".js": "js", ".jsx": "js", ".ts": "js", ".tsx": "js", ".mjs": "js"}
+SYMBOL_RE = {
+    "python": re.compile(r"^\s*(?:async\s+def|def|class)\s+([A-Za-z_][\w]*)"),
+    "js": re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?\s+([A-Za-z_$][\w$]*)|class\s+([A-Za-z_$][\w$]*)|(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>)"),
+}
+IMPORT_RE = {
+    "python": re.compile(r"^\s*(?:from\s+([\w.]+)\s+)?import\s+(.+)"),
+    "js": re.compile(r"^\s*import\b.*?from\s+['\"]([^'\"]+)['\"]|require\(['\"]([^'\"]+)['\"]\)"),
+}
+SECRET_RE = re.compile(
+    r"(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+    r"|(?:api[_-]?key|secret|token|password|passwd|pwd)\s*[:=]\s*['\"][^'\"]{12,}['\"])", re.IGNORECASE)
+DEBUG_RE = {"python": re.compile(r"^\s*(?:print\(|breakpoint\(\)|pdb\.set_trace)"),
+            "js": re.compile(r"\bconsole\.(log|debug|warn|error)\(")}
+RISKY_RE = re.compile(r"\b(eval\(|exec\(|os\.system|subprocess\.|innerHTML\s*=|dangerouslySetInnerHTML|chmod\s+777)")
+NOTE_RE = re.compile(r"\b(TODO|FIXME|HACK|XXX)\b")
+DEP_FILES = {"package.json", "requirements.txt", "requirements-dev.txt", "pyproject.toml", "Pipfile", "go.mod", "Cargo.toml"}
+CONFIG_RE = re.compile(r"(^|/)(\.env[\w.]*|config\.(json|ya?ml|toml|ini)|settings\.(json|ya?ml|toml|ini)|[\w.-]+\.(ya?ml|toml|ini|env))$")
+TEST_RE = re.compile(r"(^|/)(test_|tests?/|__tests__/|spec/)|(_test|\.test|\.spec)\.")
+
+
+class FileDiff:
+    def __init__(self, old_path, path):
+        self.old_path, self.path = old_path, path
+        self.is_new = self.is_deleted = self.is_rename = False
+        self.hunks = []  # (header_context, [(kind, text)]) kind in +-space
+
+    @property
+    def added(self): return [t for h in self.hunks for k, t in h[1] if k == "+"]
+    @property
+    def removed(self): return [t for h in self.hunks for k, t in h[1] if k == "-"]
+
+
+def parse_diff(text):
+    """Parse a unified diff into FileDiff objects."""
+    files, cur, hunk = [], None, None
+    for line in text.splitlines():
+        if line.startswith("diff --git "):
+            m = re.match(r"diff --git a/(.+) b/(.+)", line)
+            cur = FileDiff(m.group(1), m.group(2)); files.append(cur); hunk = None
+        elif cur is None:
+            continue
+        elif line.startswith("rename from "):
+            cur.old_path = line[12:].strip(); cur.is_rename = True
+        elif line.startswith("new file mode"):
+            cur.is_new = True
+        elif line.startswith("deleted file mode"):
+            cur.is_deleted = True
+        elif line.startswith("@@"):
+            m = re.match(r"@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@\s?(.*)", line)
+            hunk = (m.group(1).strip() if m else "", []); cur.hunks.append(hunk)
+        elif hunk is not None and line[:1] in ("+", "-", " "):
+            hunk[1].append((line[0], line[1:]))
+    return files
+
+
+def _symbols(lines, lang):
+    rx = SYMBOL_RE.get(lang)
+    if not rx: return []
+    out = []
+    for t in lines:
+        m = rx.match(t)
+        if m:
+            name = next((g for g in m.groups() if g), None)
+            if name: out.append(name)
+    return out
+
+
+def _imports(lines, lang):
+    rx = IMPORT_RE.get(lang)
+    if not rx: return []
+    out = []
+    for t in lines:
+        m = rx.match(t)
+        if m: out.append(next((g for g in m.groups() if g), ""))
+    return out
+
+
+def _mask(line):
+    m = SECRET_RE.search(line)
+    if not m: return None
+    s = m.group(0)
+    return s[:6] + "*" * 6 + s[-2:] if len(s) > 12 else s[:3] + "****"
+
+
+def _deps(fd):
+    """Dependency add/remove from manifest files."""
+    if fd.path.endswith("package.json"):
+        rx = re.compile(r'"([\w@./-]+)"\s*:\s*"([^"]+)"')
+        return ({m.group(1): m.group(2) for l in fd.added if (m := rx.search(l))},
+                {m.group(1): m.group(2) for l in fd.removed if (m := rx.search(l))})
+    rx = re.compile(r"^\s*([A-Za-z0-9_.-]+)\s*([=<>!~]=?[\w.,*]+)?")
+    def pkgs(lines):
+        out = {}
+        for l in lines:
+            m = rx.match(l)
+            if m and not l.lstrip().startswith("#") and m.group(1) not in ("import", "from"):
+                out[m.group(1)] = (m.group(2) or "").lstrip("=")
+        return out
+    return pkgs(fd.added), pkgs(fd.removed)
+
+
+def analyze(files):
+    """Turn FileDiffs into a brief: per-file summary + risk flags."""
+    briefs, flags = [], []
+    for fd in files:
+        base = fd.path.rsplit("/", 1)[-1]
+        ext = "." + base.rsplit(".", 1)[-1] if "." in base else ""
+        lang = LANG_BY_EXT.get(ext)
+        b = OrderedDict(path=fd.path, kind="modified", added=len(fd.added), removed=len(fd.removed),
+                        symbols_added=[], symbols_removed=[], symbols_touched=[], imports_added=[],
+                        imports_removed=[], deps_added={}, deps_removed={}, env_keys=[], notes=0, flags=[])
+        if fd.is_new: b["kind"] = "new file"
+        if fd.is_deleted: b["kind"] = "deleted file"
+        if fd.is_rename: b["kind"] = f"renamed from {fd.old_path}"
+        if lang:
+            b["symbols_added"] = sorted(set(_symbols(fd.added, lang)) - set(_symbols(fd.removed, lang)))
+            b["symbols_removed"] = sorted(set(_symbols(fd.removed, lang)) - set(_symbols(fd.added, lang)))
+            known = set(b["symbols_added"]) | set(b["symbols_removed"])
+            touched = []
+            for ctx, lines in fd.hunks:
+                name = None
+                if lang in SYMBOL_RE:
+                    m = SYMBOL_RE[lang].match(ctx)
+                    if m: name = next((g for g in m.groups() if g), None)
+                if not name and ctx.strip(): name = ctx.strip()[:40]
+                if name and name not in known and any(k in "+-" for k, _ in lines):
+                    touched.append(name); known.add(name)
+            b["symbols_touched"] = touched[:8]
+            b["imports_added"] = sorted(set(_imports(fd.added, lang)) - set(_imports(fd.removed, lang)))[:10]
+            b["imports_removed"] = sorted(set(_imports(fd.removed, lang)) - set(_imports(fd.added, lang)))[:10]
+        if base in DEP_FILES:
+            b["deps_added"], b["deps_removed"] = _deps(fd)
+        if CONFIG_RE.search(fd.path):
+            rx = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*[:=]")
+            b["env_keys"] = sorted({m.group(1) for l in fd.added if (m := rx.match(l))})[:15]
+        for l in fd.added:
+            masked = _mask(l)
+            if masked:
+                b["flags"].append(("secret", f"possible secret added (masked: {masked})")); continue
+            if lang and DEBUG_RE[lang].search(l):
+                b["flags"].append(("debug", "debug statement added: " + l.strip()[:50]))
+            if RISKY_RE.search(l):
+                b["flags"].append(("risky", "risky call added: " + l.strip()[:50]))
+            if NOTE_RE.search(l):
+                b["notes"] += 1
+        if fd.is_deleted and TEST_RE.search(fd.path):
+            b["flags"].append(("test_deleted", "test file deleted"))
+        b["flags"] = b["flags"][:6]
+        for kind, msg in b["flags"]:
+            flags.append((fd.path, kind, msg))
+        briefs.append(b)
+    return briefs, flags
+
+
+def render_text(briefs, flags):
+    ta = sum(b["added"] for b in briefs); tr = sum(b["removed"] for b in briefs)
+    out = [f"diffbrief: {len(briefs)} file(s), +{ta} -{tr}", ""]
+    for b in briefs:
+        out.append(f"* {b['path']} ({b['kind']}, +{b['added']} -{b['removed']})")
+        for key, label in (("symbols_added", "added"), ("symbols_removed", "removed"), ("symbols_touched", "changed")):
+            if b[key]: out.append(f"  {label}: {', '.join(b[key])}")
+        if b["imports_added"]: out.append(f"  imports added: {', '.join(b['imports_added'])}")
+        if b["imports_removed"]: out.append(f"  imports removed: {', '.join(b['imports_removed'])}")
+        if b["deps_added"]: out.append(f"  dependencies added: {', '.join(k + ('@' + v if v else '') for k, v in b['deps_added'].items())}")
+        if b["deps_removed"]: out.append(f"  dependencies removed: {', '.join(b['deps_removed'])}")
+        if b["env_keys"]: out.append(f"  config/env keys touched (values hidden): {', '.join(b['env_keys'])}")
+        if b["notes"]: out.append(f"  {b['notes']} new TODO/FIXME note(s)")
+        for _, msg in b["flags"]: out.append(f"  ! {msg}")
+        out.append("")
+    if flags:
+        out.append("Review first: " + "; ".join(f"{p} ({m})" for p, _, m in flags[:5]))
+    return "\n".join(out).rstrip() + "\n"
+
+
+STYLE = """body{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;max-width:920px;margin:0 auto;padding:32px 18px;line-height:1.6}
+h1{font-size:1.5rem}h2{font-size:1.05rem;color:#7ee787;margin:26px 0 6px}.card{background:#161b22;border:1px solid #30363d;border-radius:10px;padding:14px 18px;margin:10px 0}
+.tag{display:inline-block;background:#1f6feb33;color:#58a6ff;border:1px solid #1f6feb66;border-radius:20px;padding:1px 10px;font-size:.8rem;margin:2px}
+.warn{background:#f8514922;color:#ffa198;border-color:#f8514966}.add{color:#3fb950}.del{color:#f85149}.mut{color:#d29922}
+.stats{display:flex;gap:14px;flex-wrap:wrap;margin:10px 0}.stat{background:#161b22;border:1px solid #30363d;border-radius:10px;padding:10px 16px}
+code{background:#21262d;border-radius:4px;padding:1px 5px;font-size:.9em}ul{margin:4px 0;padding-left:20px}.foot{color:#8b949e;font-size:.85rem;margin-top:34px}"""
+
+
+def render_html(briefs, flags, source=""):
+    ta = sum(b["added"] for b in briefs); tr = sum(b["removed"] for b in briefs)
+    e = html_mod.escape
+    cards = []
+    for b in briefs:
+        rows = []
+        for key, label, cls in (("symbols_added", "added", "add"), ("symbols_removed", "removed", "del"), ("symbols_touched", "changed", "mut")):
+            if b[key]: rows.append(f"<div><span class='{cls}'>{label}:</span> " + ", ".join(f"<code>{e(s)}</code>" for s in b[key]) + "</div>")
+        if b["imports_added"]: rows.append(f"<div><span class='add'>imports added:</span> {e(', '.join(b['imports_added']))}</div>")
+        if b["imports_removed"]: rows.append(f"<div><span class='del'>imports removed:</span> {e(', '.join(b['imports_removed']))}</div>")
+        if b["deps_added"]: rows.append(f"<div><span class='add'>dependencies added:</span> {e(', '.join(k + ('@' + v if v else '') for k, v in b['deps_added'].items()))}</div>")
+        if b["deps_removed"]: rows.append(f"<div><span class='del'>dependencies removed:</span> {e(', '.join(b['deps_removed']))}</div>")
+        if b["env_keys"]: rows.append(f"<div><span class='mut'>config/env keys touched (values hidden):</span> {e(', '.join(b['env_keys']))}</div>")
+        if b["notes"]: rows.append(f"<div class='mut'>{b['notes']} new TODO/FIXME note(s)</div>")
+        for _, msg in b["flags"]: rows.append(f"<div class='warn tag'>! {e(msg)}</div>")
+        cards.append(f"<div class='card'><b>{e(b['path'])}</b> <span class='tag'>{e(b['kind'])}</span> "
+                     f"<span class='add'>+{b['added']}</span> <span class='del'>-{b['removed']}</span>{''.join(rows)}</div>")
+    review = ""
+    if flags:
+        review = "<h2>Review first</h2><ul>" + "".join(f"<li><code>{e(p)}</code> {e(m)}</li>" for p, _, m in flags[:8]) + "</ul>"
+    return f"""<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>diffbrief report</title><style>{STYLE}</style></head><body>
+<h1>diffbrief report</h1>
+<div class=stats><div class=stat><b>{len(briefs)}</b> file(s)</div><div class=stat><span class=add>+{ta}</span> added</div><div class=stat><span class=del>-{tr}</span> removed</div></div>
+{f'<p>Source: <code>{e(source)}</code></p>' if source else ''}
+{review}
+<h2>Files</h2>
+{''.join(cards)}
+<p class=foot>Generated by diffbrief - deterministic heuristic summary, no LLM. It reads structure, not intent. Review the code before you trust it.</p>
+</body></html>"""
+
+
+def brief_text(diff_text, source=""):
+    files = parse_diff(diff_text)
+    briefs, flags = analyze(files)
+    return render_text(briefs, flags)
+
+
+def main(argv):
+    pos, opts = [], {}
+    i = 1
+    while i < len(argv):
+        a = argv[i]
+        if a == "--html":
+            opts["html"] = True
+            if i + 1 < len(argv) and not argv[i + 1].startswith("--"):
+                opts["html_out"] = argv[i + 1]; i += 1
+        elif a.startswith("--html="):
+            opts["html"] = True; opts["html_out"] = a.split("=", 1)[1]
+        elif a == "--json":
+            opts["json"] = True
+        elif a in ("-h", "--help"):
+            print(__doc__ or ""); print("usage: diffbrief.py [input.diff] [--json] [--html [out.html]]  (reads stdin when no input file)")
+            return 0
+        else:
+            pos.append(a)
+        i += 1
+    if pos:
+        text = open(pos[0]).read()
+        source = pos[0]
+    else:
+        text = sys.stdin.read()
+        source = "stdin"
+    files = parse_diff(text)
+    if not files:
+        print("diffbrief: no unified diff found on input", file=sys.stderr); return 2
+    briefs, flags = analyze(files)
+    if "json" in opts:
+        print(json.dumps({"files": briefs, "flags": [{"path": p, "kind": k, "msg": m} for p, k, m in flags]}, indent=2)); return 0
+    if "html" in opts:
+        out = opts.get("html_out", "diffbrief-report.html")
+        open(out, "w").write(render_html(briefs, flags, source))
+        print(f"wrote {out}"); return 0
+    print(render_text(briefs, flags), end="")
+    return 0
+
+
+def cli():
+    sys.exit(main(sys.argv))
+
+
+if __name__ == "__main__":
+    cli()

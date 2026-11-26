@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "diffbrief"
+version = "0.1.0"
+description = "Turn a git diff into a short human review brief. Deterministic, offline, no API key."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.9"
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+diffbrief = "diffbrief:cli"
+
+[tool.setuptools]
+py-modules = ["diffbrief"]

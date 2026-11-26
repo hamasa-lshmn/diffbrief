@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>diffbrief — turn a git diff into a review brief</title>
+<meta name="description" content="diffbrief reads a git diff and gives you a short human review brief: symbols, imports, dependency changes, and risk flags. Offline, deterministic, no API key.">
+<style>
+:root{--bg:#0d1117;--card:#161b22;--line:#30363d;--text:#e6edf3;--mut:#8b949e;--acc:#58a6ff;--ok:#3fb950;--warn:#ffa198}
+*{box-sizing:border-box}
+body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text);margin:0;line-height:1.65}
+.wrap{max-width:880px;margin:0 auto;padding:0 20px}
+header{padding:56px 0 28px}
+h1{font-size:2rem;margin:0 0 10px}
+h1 .tag-gh{font-size:.8rem;vertical-align:middle}
+.lede{color:var(--mut);font-size:1.1rem;max-width:640px}
+pre{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;overflow-x:auto;font-size:.92rem}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.btn{display:inline-block;background:#1f6feb;color:#fff;text-decoration:none;border-radius:8px;padding:10px 20px;margin:6px 8px 6px 0;font-weight:600}
+.btn.alt{background:transparent;border:1px solid var(--line);color:var(--text)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin:26px 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+.card h3{margin:0 0 6px;font-size:1rem;color:var(--acc)}
+.card p{margin:0;color:var(--mut);font-size:.94rem}
+section{padding:22px 0}
+h2{font-size:1.3rem;border-bottom:1px solid var(--line);padding-bottom:8px}
+.warn-box{border:1px solid #f8514966;background:#f8514914;border-radius:10px;padding:14px 18px;color:var(--warn)}
+footer{color:var(--mut);font-size:.88rem;padding:30px 0 50px;border-top:1px solid var(--line);margin-top:30px}
+a{color:var(--acc)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<h1>diffbrief</h1>
+<p class="lede">AI writes pull requests faster than anyone can read them. diffbrief turns a git diff into a short human review brief: what changed, and what to look at first. Offline, deterministic, no API key, no LLM.</p>
+<p>
+<a class="btn" href="https://github.com/mohamed-elshamy-ai/diffbrief">GitHub</a>
+<a class="btn alt" href="report.html">See a real report</a>
+</p>
+</header>
+
+<section>
+<h2>One command</h2>
+<pre><code>git diff main...HEAD | python3 diffbrief.py</code></pre>
+<p>One stdlib-only Python file. Copy it into any repo, or <code>pip install -e .</code> for a <code>diffbrief</code> command.</p>
+</section>
+
+<section>
+<h2>What you get</h2>
+<div class="grid">
+<div class="card"><h3>Structure, not noise</h3><p>Functions and classes added, removed, or touched. Imports added and removed. Python and JavaScript/TypeScript.</p></div>
+<div class="card"><h3>Dependency changes</h3><p>New, upgraded, and dropped packages from package.json, requirements.txt, pyproject.toml, go.mod, Cargo.toml.</p></div>
+<div class="card"><h3>Risk flags</h3><p>Possible secrets (always masked), leftover print/console.log, eval and other risky calls, new TODOs, deleted test files.</p></div>
+<div class="card"><h3>Review-first list</h3><p>The flagged files up front, so a human starts where it matters instead of line one of three thousand.</p></div>
+</div>
+</section>
+
+<section>
+<h2>Real output</h2>
+<p>The <a href="report.html">demo report</a> is generated from a real commit in <a href="https://github.com/pallets/click/commit/a46a95c733">pallets/click</a> — not a mockup. The same diff is in the repo as <code>sample-click.diff</code> so you can reproduce it.</p>
+</section>
+
+<section>
+<h2>Honest limits</h2>
+<div class="warn-box">diffbrief reads the structure of a diff, not the intent of the code. Heuristics miss things: an obfuscated secret, a rename that looks like add + remove. It is the first 30 seconds of a review, never the last. Review the code before you trust it.</div>
+</section>
+
+<footer>
+<p>MIT license · <a href="https://github.com/mohamed-elshamy-ai/diffbrief">Source on GitHub</a> · Made by <a href="https://github.com/mohamed-elshamy-ai">Mohamed Elshamy</a></p>
+</footer>
+</div>
+</body>
+</html>
