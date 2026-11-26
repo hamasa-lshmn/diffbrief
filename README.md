@@ -1,7 +1,7 @@
 # diffbrief
 
 [![tests](https://github.com/mohamed-elshamy-ai/diffbrief/actions/workflows/tests.yml/badge.svg)](https://github.com/mohamed-elshamy-ai/diffbrief/actions/workflows/tests.yml)
-![tests-14 passing](https://img.shields.io/badge/tests-14%20passing-brightgreen)
+![tests-14 passing](https://img.shields.io/badge/tests-17%20passing-brightgreen)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Turn a git diff into a short human review brief. Deterministic, offline, no API key, no LLM: it reads the structure of the diff, not the intent of the code.
@@ -20,6 +20,7 @@ git diff main...HEAD | python3 diffbrief.py
 - **Dependency changes** from `package.json`, `requirements.txt`, `pyproject.toml`, `go.mod`, `Cargo.toml`.
 - **Config/env keys touched** with values hidden.
 - **Risk flags**: possible secrets (always masked in output), debug statements (`print`, `console.log`, `breakpoint`), risky calls (`eval`, `os.system`, `innerHTML =`, ...), new TODO/FIXME notes, deleted test files.
+- **Test awareness** (from the diff alone): new test functions added, and for every changed source file whether a test file in the same diff matches it (by file name or by naming one of its changed symbols). A logic change with no matching test change is flagged `untested`. It cannot see tests that were not touched, so it says "no matching test change in this diff", not "untested code".
 - **"Review first" list**: the flagged files, so a reviewer starts where it matters.
 
 ## Real example

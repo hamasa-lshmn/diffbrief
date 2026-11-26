@@ -193,3 +193,41 @@ def test_real_click_sample():
         return
     briefs, _ = d.analyze(d.parse_diff(sample.read_text()))
     assert any("test_wrap_text_keeps_words_whole" in b["symbols_added"] for b in briefs)
+
+
+SRC_NO_TEST = """diff --git a/app/billing.py b/app/billing.py
+--- a/app/billing.py
++++ b/app/billing.py
+@@ -1,3 +1,8 @@
++def apply_discount(price, pct):
++    return price * (1 - pct / 100)
++
++def total(items):
++    return sum(items)
+"""
+SRC_WITH_TEST = SRC_NO_TEST + """diff --git a/tests/test_billing.py b/tests/test_billing.py
+--- a/tests/test_billing.py
++++ b/tests/test_billing.py
+@@ -1,2 +1,5 @@
++def test_apply_discount():
++    assert apply_discount(100, 10) == 90
+"""
+
+
+def test_untested_change_flagged():
+    briefs, flags = d.analyze(d.parse_diff(SRC_NO_TEST))
+    assert any(k == "untested" for _, k, _ in flags)
+    assert d.analyze.summary["source_files_without"] == 1
+
+
+def test_matching_test_clears_flag_and_counts_tests():
+    briefs, flags = d.analyze(d.parse_diff(SRC_WITH_TEST))
+    assert not any(k == "untested" for _, k, _ in flags)
+    assert d.analyze.summary["tests_added"] == 1
+    assert briefs[0]["tests"] == ["tests/test_billing.py"]
+
+
+def test_docs_only_change_not_flagged():
+    text = "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1,2 @@\n+hello\n"
+    briefs, flags = d.analyze(d.parse_diff(text))
+    assert not flags

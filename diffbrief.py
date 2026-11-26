@@ -105,6 +105,63 @@ def _deps(fd):
     return pkgs(fd.added), pkgs(fd.removed)
 
 
+TEST_FUNC_RE = {"python": re.compile(r"^\s*(?:async\s+)?def\s+(test_\w+)"),
+                "js": re.compile(r"^\s*(?:it|test)(?:\.\w+)?\(\s*['\"`]([^'\"`]+)")}
+CODE_EXT = set(LANG_BY_EXT) | {".go", ".rs", ".java", ".rb", ".php", ".c", ".cc", ".cpp", ".cs", ".swift", ".kt"}
+
+
+def _stem(path):
+    base = path.rsplit("/", 1)[-1]
+    stem = base.rsplit(".", 1)[0]
+    for pre in ("test_",):
+        if stem.startswith(pre): stem = stem[len(pre):]
+    for suf in ("_test", ".test", ".spec"):
+        if stem.endswith(suf): stem = stem[: -len(suf)]
+    return stem.lower()
+
+
+def _test_awareness(files, briefs):
+    """Diff-only test awareness. For every changed source file, look for a changed test
+    that matches by file name or mentions one of its changed symbols. Returns (summary, flags)."""
+    tests = [fd for fd in files if TEST_RE.search(fd.path) and not fd.is_deleted]
+    test_stems = {fd.path: _stem(fd.path) for fd in tests}
+    test_text = {fd.path: "\n".join(fd.added + fd.removed) for fd in tests}
+    new_tests, flags = 0, []
+    for fd in tests:
+        base = fd.path.rsplit("/", 1)[-1]
+        lang = LANG_BY_EXT.get("." + base.rsplit(".", 1)[-1] if "." in base else "")
+        rx = TEST_FUNC_RE.get(lang)
+        if rx:
+            added = {m.group(1) for l in fd.added if (m := rx.match(l))}
+            removed = {m.group(1) for l in fd.removed if (m := rx.match(l))}
+            new_tests += len(added - removed)
+    untested, covered = [], []
+    for fd, b in zip(files, briefs):
+        base = fd.path.rsplit("/", 1)[-1]
+        ext = "." + base.rsplit(".", 1)[-1] if "." in base else ""
+        if ext not in CODE_EXT or TEST_RE.search(fd.path) or fd.is_deleted:
+            continue
+        names = set(b["symbols_added"]) | set(b["symbols_removed"]) | {t for t in b["symbols_touched"] if re.fullmatch(r"[A-Za-z_$][\w$]*", t)}
+        logic = bool(names) or b["added"] + b["removed"] >= 10
+        if not logic:
+            continue
+        stem = _stem(fd.path)
+        hit = [p for p, st in test_stems.items() if stem and (st == stem or stem in st or st in stem and len(st) > 3)]
+        hit += [p for p, t in test_text.items() if p not in hit and any(re.search(r"\b" + re.escape(n) + r"\b", t) for n in names | {stem} if len(n) > 2)]
+        b["tests"] = hit[:4]
+        if hit:
+            covered.append(fd.path)
+        else:
+            untested.append(fd.path)
+            b["flags"].append(("untested", "logic changed, no matching test change in this diff"))
+    summary = {"tests_added": new_tests, "test_files_changed": len(tests),
+               "source_files_with_test_change": len(covered), "source_files_without": len(untested)}
+    return summary, untested
+
+
+FLAG_ORDER = {"secret": 0, "test_deleted": 1, "risky": 2, "untested": 3, "debug": 4}
+
+
 def analyze(files):
     """Turn FileDiffs into a brief: per-file summary + risk flags."""
     briefs, flags = [], []
@@ -151,16 +208,26 @@ def analyze(files):
                 b["notes"] += 1
         if fd.is_deleted and TEST_RE.search(fd.path):
             b["flags"].append(("test_deleted", "test file deleted"))
+        briefs.append(b)
+    summary, _ = _test_awareness(files, briefs)
+    for b in briefs:
         b["flags"] = b["flags"][:6]
         for kind, msg in b["flags"]:
-            flags.append((fd.path, kind, msg))
-        briefs.append(b)
+            flags.append((b["path"], kind, msg))
+    flags.sort(key=lambda f: FLAG_ORDER.get(f[1], 9))
+    analyze.summary = summary
     return briefs, flags
 
 
 def render_text(briefs, flags):
     ta = sum(b["added"] for b in briefs); tr = sum(b["removed"] for b in briefs)
-    out = [f"diffbrief: {len(briefs)} file(s), +{ta} -{tr}", ""]
+    out = [f"diffbrief: {len(briefs)} file(s), +{ta} -{tr}"]
+    sm = getattr(analyze, "summary", None)
+    if sm:
+        out.append(f"tests: {sm['tests_added']} new test(s) in {sm['test_files_changed']} test file(s); "
+                   f"{sm['source_files_with_test_change']} source file(s) with a matching test change, "
+                   f"{sm['source_files_without']} without")
+    out.append("")
     for b in briefs:
         out.append(f"* {b['path']} ({b['kind']}, +{b['added']} -{b['removed']})")
         for key, label in (("symbols_added", "added"), ("symbols_removed", "removed"), ("symbols_touched", "changed")):
@@ -171,6 +238,7 @@ def render_text(briefs, flags):
         if b["deps_removed"]: out.append(f"  dependencies removed: {', '.join(b['deps_removed'])}")
         if b["env_keys"]: out.append(f"  config/env keys touched (values hidden): {', '.join(b['env_keys'])}")
         if b["notes"]: out.append(f"  {b['notes']} new TODO/FIXME note(s)")
+        if b.get("tests"): out.append(f"  matching test change: {', '.join(b['tests'])}")
         for _, msg in b["flags"]: out.append(f"  ! {msg}")
         out.append("")
     if flags:
@@ -254,7 +322,7 @@ def main(argv):
         print("diffbrief: no unified diff found on input", file=sys.stderr); return 2
     briefs, flags = analyze(files)
     if "json" in opts:
-        print(json.dumps({"files": briefs, "flags": [{"path": p, "kind": k, "msg": m} for p, k, m in flags]}, indent=2)); return 0
+        print(json.dumps({"files": briefs, "summary": getattr(analyze, "summary", {}), "flags": [{"path": p, "kind": k, "msg": m} for p, k, m in flags]}, indent=2)); return 0
     if "html" in opts:
         out = opts.get("html_out", "diffbrief-report.html")
         open(out, "w").write(render_html(briefs, flags, source))
