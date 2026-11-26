@@ -1,7 +1,7 @@
 # diffbrief
 
 [![tests](https://github.com/mohamed-elshamy-ai/diffbrief/actions/workflows/tests.yml/badge.svg)](https://github.com/mohamed-elshamy-ai/diffbrief/actions/workflows/tests.yml)
-![tests-14 passing](https://img.shields.io/badge/tests-20%20passing-brightgreen)
+![tests-14 passing](https://img.shields.io/badge/tests-23%20passing-brightgreen)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Turn a git diff into a short human review brief. Deterministic, offline, no API key, no LLM: it reads the structure of the diff, not the intent of the code.
@@ -22,6 +22,7 @@ git diff main...HEAD | python3 diffbrief.py
 - **Risk flags**: possible secrets (always masked in output), debug statements (`print`, `console.log`, `breakpoint`), risky calls (`eval`, `os.system`, `innerHTML =`, ...), new TODO/FIXME notes, deleted test files.
 - **Test awareness** (from the diff alone): new test functions added, and for every changed source file whether a test file in the same diff matches it (by file name or by naming one of its changed symbols). A logic change with no matching test change is flagged `untested`. It cannot see tests that were not touched, so it says "no matching test change in this diff", not "untested code".
 - **Impact analysis (Python, needs a checkout)**: pass `--repo DIR` (or run inside a git checkout). For every Python function or class that the diff removes or changes, diffbrief parses the other `.py` files in the repo and lists where the name is still used (calls, attribute uses, imports). A removed symbol that is still referenced elsewhere is flagged `still_used`. Name-based, not type-resolved: common names can over-match, dynamic calls (`getattr`, plugins) and non-Python files are invisible, and files that are part of the diff are not scanned. Treat it as a pointer to check, not proof of breakage.
+- **Review signals (soft)**: patterns that often show up in fast, assistant-written changes: an `except` that swallows the error, empty `catch`, placeholder or `NotImplementedError` code, comment-heavy additions, and (with `--repo`) Python imports that are never used or that are not stdlib, not in the repo and not in any dependency file. These are **quality signals for the reviewer. diffbrief does not detect who or what wrote the code**, and humans write all of these too. Each one is printed as `signal: ...` so it is never mistaken for a finding.
 - **"Review first" list**: the flagged files, so a reviewer starts where it matters.
 
 ## Real example
@@ -82,7 +83,7 @@ Comment a brief on every PR, or fail a build when a possible secret appears:
 
 ## What it is not
 
-It does not read code semantics, does not run your tests, and does not replace review. Heuristics can miss things (an obfuscated secret, a renamed function that looks add+remove). It is the first 30 seconds of a review, not the last.
+It does not read code semantics, does not run your tests, and does not replace review. Heuristics can miss things and can flag harmless code (an obfuscated secret, a renamed function that looks add+remove). It is the first 30 seconds of a review, not the last.
 
 ## بالعربي
 

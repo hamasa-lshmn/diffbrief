@@ -233,7 +233,95 @@ def _impact(files, briefs, repo):
                     b["flags"].append(("still_used", f"removed {i['symbol']} is still referenced in {i['files']} file(s) outside this diff, e.g. {i['refs'][0]}"))
 
 
-FLAG_ORDER = {"secret": 0, "still_used": 1, "test_deleted": 1, "risky": 2, "untested": 3, "debug": 4}
+PLACEHOLDER_RE = re.compile(r"NotImplementedError|your code here|implementation goes here|placeholder|TODO: implement|rest of (the )?(code|file|function)|\.\.\. ?existing", re.IGNORECASE)
+PIP_ALIASES = {"yaml": "pyyaml", "pil": "pillow", "cv2": "opencv-python", "sklearn": "scikit-learn", "bs4": "beautifulsoup4",
+               "dateutil": "python-dateutil", "dotenv": "python-dotenv", "docx": "python-docx", "pptx": "python-pptx",
+               "fitz": "pymupdf", "jwt": "pyjwt", "serial": "pyserial", "attr": "attrs", "google": "google"}
+
+
+def _declared_deps(repo, files):
+    names = set()
+    for fd in files:
+        if fd.path.rsplit("/", 1)[-1] in DEP_FILES:
+            for l in fd.added + [t for h in fd.hunks for k, t in h[1] if k == " "]:
+                names |= {w.lower().replace("_", "-") for w in re.findall(r"[A-Za-z][\w.-]+", l)}
+    if repo:
+        for nm in DEP_FILES:
+            p = os.path.join(repo, nm)
+            if os.path.isfile(p):
+                names |= {w.lower().replace("_", "-") for w in re.findall(r"[A-Za-z][\w.-]+", open(p, errors="replace").read())}
+    return names
+
+
+def _local_modules(repo, files):
+    mods = {fd.path.split("/")[0].rsplit(".", 1)[0] for fd in files}
+    if repo:
+        for e in os.listdir(repo):
+            mods.add(e.rsplit(".", 1)[0])
+        for sub in ("src", "lib"):
+            d = os.path.join(repo, sub)
+            if os.path.isdir(d):
+                mods |= {e.rsplit(".", 1)[0] for e in os.listdir(d)}
+    return mods
+
+
+def _signals(files, briefs, repo):
+    """Soft review signals that often show up in fast, assistant-written changes. These are quality
+    signals only. They say nothing about who or what wrote the code."""
+    stdlib = getattr(sys, "stdlib_module_names", set())
+    declared = _declared_deps(repo, files) if repo else None
+    local = _local_modules(repo, files) if repo else None
+    for fd, b in zip(files, briefs):
+        if fd.is_deleted or TEST_RE.search(fd.path): continue
+        base = fd.path.rsplit("/", 1)[-1]
+        lang = LANG_BY_EXT.get("." + base.rsplit(".", 1)[-1] if "." in base else "")
+        if not lang: continue
+        sig = []
+        lines = [t for h in fd.hunks for k, t in h[1] if k in "+ "]
+        added = fd.added
+        # broad except that swallows the error
+        for h in fd.hunks:
+            body = h[1]
+            for i, (k, t) in enumerate(body):
+                if k == "+" and lang == "python" and re.match(r"\s*except(\s+(Exception|BaseException))?\s*:", t):
+                    nxt = next((x for kk, x in body[i + 1:i + 3] if x.strip()), "")
+                    if re.match(r"\s*(pass|continue|\.\.\.)\s*$", nxt):
+                        sig.append("broad except that swallows the error"); break
+                if k == "+" and lang == "js" and re.match(r"\s*catch\s*(\(\w*\))?\s*\{\s*\}", t):
+                    sig.append("empty catch block"); break
+        if any(PLACEHOLDER_RE.search(l) for l in added):
+            sig.append("placeholder or unfinished code added")
+        code = [l for l in added if l.strip()]
+        comments = [l for l in code if l.lstrip().startswith(("#", "//", "/*", "*"))]
+        if len(code) >= 30 and len(comments) / len(code) >= 0.4:
+            sig.append(f"comment-heavy addition ({len(comments)} of {len(code)} added lines are comments)")
+        if lang == "python" and repo:
+            full = None
+            p = os.path.join(repo, fd.path)
+            if os.path.isfile(p) and os.path.getsize(p) < 1_000_000:
+                full = open(p, errors="replace").read()
+            added_imports = [m for l in added if (m := IMPORT_RE["python"].match(l))]
+            for m in added_imports:
+                mod = (m.group(1) or "").split(".")[0] if m.group(1) else ""
+                names = [n.strip().split(" as ")[-1].strip() for n in m.group(2).split(",")]
+                if not m.group(1):
+                    mod = m.group(2).split(",")[0].split(" as ")[0].strip().split(".")[0]
+                if full:
+                    for n in names:
+                        n0 = n.split(".")[0]
+                        if n0.isidentifier() and len(re.findall(r"\b" + re.escape(n0) + r"\b", full)) < 2:
+                            sig.append(f"imported but never used: {n0}")
+                if mod and mod.isidentifier() and mod not in stdlib and mod not in local and not (m.group(1) or "").startswith("."):
+                    pipn = PIP_ALIASES.get(mod.lower(), mod.lower()).replace("_", "-")
+                    if declared is not None and pipn not in declared and mod.lower().replace("_", "-") not in declared:
+                        sig.append(f"import {mod} is not stdlib, not in the repo and not in any dependency file")
+        if sig:
+            b["signals"] = sorted(set(sig))[:8]
+            for x in b["signals"]:
+                b["flags"].append(("signal", "signal: " + x))
+
+
+FLAG_ORDER = {"secret": 0, "still_used": 1, "test_deleted": 1, "risky": 2, "untested": 3, "signal": 4, "debug": 5}
 
 
 def analyze(files, repo=None):
@@ -284,11 +372,12 @@ def analyze(files, repo=None):
             b["flags"].append(("test_deleted", "test file deleted"))
         briefs.append(b)
     summary, _ = _test_awareness(files, briefs)
+    _signals(files, briefs, repo if repo and os.path.isdir(repo) else None)
     if repo and os.path.isdir(repo):
         _impact(files, briefs, repo)
         summary["impact_checked"] = True
     for b in briefs:
-        b["flags"] = b["flags"][:6]
+        b["flags"] = b["flags"][:10]
         for kind, msg in b["flags"]:
             flags.append((b["path"], kind, msg))
     flags.sort(key=lambda f: FLAG_ORDER.get(f[1], 9))

@@ -258,3 +258,47 @@ def test_impact_removed_symbol_unused(tmp_path):
 def test_no_repo_means_no_impact():
     briefs, _ = d.analyze(d.parse_diff(SRC_NO_TEST))
     assert "impact" not in briefs[0]
+
+
+SIG_DIFF = """diff --git a/svc.py b/svc.py
+--- a/svc.py
++++ b/svc.py
+@@ -1,2 +1,12 @@
++import json
++import requests_pro
++from os import path
++
++def fetch(url):
++    try:
++        return call(url)
++    except Exception:
++        pass
++
++def todo_later():
++    raise NotImplementedError
+"""
+
+
+def test_soft_signals(tmp_path):
+    (tmp_path / "svc.py").write_text("import json\nimport requests_pro\nfrom os import path\n\ndef fetch(url):\n    try:\n        return call(url)\n    except Exception:\n        pass\n")
+    (tmp_path / "pyproject.toml").write_text('dependencies = ["requests"]\n')
+    briefs, flags = d.analyze(d.parse_diff(SIG_DIFF), str(tmp_path))
+    sig = " | ".join(briefs[0]["signals"])
+    assert "broad except" in sig
+    assert "placeholder" in sig
+    assert "imported but never used: json" in sig
+    assert "requests_pro is not stdlib" in sig
+    assert all(m.startswith("signal:") for _, k, m in flags if k == "signal")
+
+
+def test_signals_need_no_repo_for_basic_checks():
+    briefs, _ = d.analyze(d.parse_diff(SIG_DIFF))
+    sig = " | ".join(briefs[0]["signals"])
+    assert "broad except" in sig and "imported but never" not in sig
+
+
+def test_clean_code_has_no_signals(tmp_path):
+    clean = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1,3 @@\n+def add(a, b):\n+    return a + b\n"
+    (tmp_path / "a.py").write_text("def add(a, b):\n    return a + b\n")
+    briefs, _ = d.analyze(d.parse_diff(clean), str(tmp_path))
+    assert "signals" not in briefs[0]
