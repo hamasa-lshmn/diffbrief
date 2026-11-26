@@ -18,6 +18,7 @@ pre{background:var(--card);border:1px solid var(--line);border-radius:10px;paddi
 code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .btn{display:inline-block;background:#1f6feb;color:#fff;text-decoration:none;border-radius:8px;padding:10px 20px;margin:6px 8px 6px 0;font-weight:600}
 .btn.alt{background:transparent;border:1px solid var(--line);color:var(--text)}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px;border-radius:6px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin:26px 0}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
 .card h3{margin:0 0 6px;font-size:1rem;color:var(--acc)}
@@ -33,19 +34,12 @@ a{color:var(--acc)}
 <div class="wrap">
 <header>
 <h1>diffbrief</h1>
-<p class="lede">AI writes pull requests faster than anyone can read them. diffbrief turns a git diff into a short human review brief: what changed, and what to look at first. Offline, deterministic, no API key, no LLM.</p>
+<p class="lede">For reviewers and teams drowning in AI-written pull requests: diffbrief turns a git diff into a short human review brief - what changed, and what to look at first. Offline, deterministic, no API key, no LLM.</p>
 <p>
 <a class="btn" href="https://github.com/mohamed-elshamy-ai/diffbrief">GitHub</a>
 <a class="btn alt" href="report.html">See a real report</a>
 </p>
 </header>
-
-<section>
-<h2>One command</h2>
-<pre><code>git diff main...HEAD | python3 diffbrief.py</code></pre>
-<p>One stdlib-only Python file. Copy it into any repo, or <code>pip install -e .</code> for a <code>diffbrief</code> command.</p>
-</section>
-
 <section>
 <h2>What you get</h2>
 <div class="grid">
@@ -55,6 +49,14 @@ a{color:var(--acc)}
 <div class="card"><h3>Review-first list</h3><p>The flagged files up front, so a human starts where it matters instead of line one of three thousand.</p></div>
 </div>
 </section>
+
+<section>
+<h2>One command</h2>
+<pre><code>git diff main...HEAD | python3 diffbrief.py</code></pre>
+<p>One stdlib-only Python file. Copy it into any repo, or <code>pip install -e .</code> for a <code>diffbrief</code> command.</p>
+</section>
+
+
 
 <section>
 <h2>Real output</h2>
