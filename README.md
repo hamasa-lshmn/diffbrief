@@ -1,7 +1,7 @@
 # diffbrief
 
 [![tests](https://github.com/mohamed-elshamy-ai/diffbrief/actions/workflows/tests.yml/badge.svg)](https://github.com/mohamed-elshamy-ai/diffbrief/actions/workflows/tests.yml)
-![tests-14 passing](https://img.shields.io/badge/tests-17%20passing-brightgreen)
+![tests-14 passing](https://img.shields.io/badge/tests-20%20passing-brightgreen)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Turn a git diff into a short human review brief. Deterministic, offline, no API key, no LLM: it reads the structure of the diff, not the intent of the code.
@@ -21,6 +21,7 @@ git diff main...HEAD | python3 diffbrief.py
 - **Config/env keys touched** with values hidden.
 - **Risk flags**: possible secrets (always masked in output), debug statements (`print`, `console.log`, `breakpoint`), risky calls (`eval`, `os.system`, `innerHTML =`, ...), new TODO/FIXME notes, deleted test files.
 - **Test awareness** (from the diff alone): new test functions added, and for every changed source file whether a test file in the same diff matches it (by file name or by naming one of its changed symbols). A logic change with no matching test change is flagged `untested`. It cannot see tests that were not touched, so it says "no matching test change in this diff", not "untested code".
+- **Impact analysis (Python, needs a checkout)**: pass `--repo DIR` (or run inside a git checkout). For every Python function or class that the diff removes or changes, diffbrief parses the other `.py` files in the repo and lists where the name is still used (calls, attribute uses, imports). A removed symbol that is still referenced elsewhere is flagged `still_used`. Name-based, not type-resolved: common names can over-match, dynamic calls (`getattr`, plugins) and non-Python files are invisible, and files that are part of the diff are not scanned. Treat it as a pointer to check, not proof of breakage.
 - **"Review first" list**: the flagged files, so a reviewer starts where it matters.
 
 ## Real example
@@ -40,6 +41,19 @@ diffbrief: 6 file(s), +174 -141
 ...
 ```
 
+### Impact example
+
+`sample-removed-click.diff` is a **constructed** change (not a real commit): `strip_ansi` deleted from a checkout of pallets/click. Run with `--repo` pointing at that checkout:
+
+```
+* src/click/_compat.py (modified, +0 -2)
+  removed: strip_ansi
+  impact: removed strip_ansi is referenced in 5 other file(s): src/click/termui.py:17, src/click/_termui_impl.py:26, ...
+  ! removed strip_ansi is still referenced in 5 file(s) outside this diff, e.g. src/click/termui.py:17
+```
+
+The real-commit example above run with `--repo` also reports that nothing else in click referenced the two removed helpers.
+
 Same report as HTML: [live demo](https://mohamed-elshamy-ai.github.io/diffbrief/) (static pre-generated report, nothing runs on your machine).
 
 ## Usage
@@ -49,6 +63,7 @@ python3 diffbrief.py pr.diff              # text brief to stdout
 git diff HEAD~3 | python3 diffbrief.py    # from a pipe
 python3 diffbrief.py pr.diff --json       # machine-readable
 python3 diffbrief.py pr.diff --html out.html
+python3 diffbrief.py pr.diff --repo .      # adds impact analysis (Python)
 ```
 
 Exit code `2` when the input contains no unified diff. Everything is one stdlib-only Python file (`diffbrief.py`) — copy it anywhere, or:

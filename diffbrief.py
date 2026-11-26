@@ -1,5 +1,5 @@
 """diffbrief - turn a git diff into a short human review brief. Deterministic, offline, no API key."""
-import re, sys, json, html as html_mod
+import re, sys, os, ast, json, html as html_mod
 from collections import OrderedDict
 
 LANG_BY_EXT = {".py": "python", ".js": "js", ".jsx": "js", ".ts": "js", ".tsx": "js", ".mjs": "js"}
@@ -159,10 +159,84 @@ def _test_awareness(files, briefs):
     return summary, untested
 
 
-FLAG_ORDER = {"secret": 0, "test_deleted": 1, "risky": 2, "untested": 3, "debug": 4}
+SKIP_DIRS = {".git", "node_modules", "venv", ".venv", "env", "__pycache__", "build", "dist", ".tox", "site-packages"}
+COMMON_NAMES = {"run", "main", "get", "set", "add", "update", "load", "save", "close", "open", "read", "write", "name", "data",
+                "init", "start", "stop", "parse", "build", "test", "setup", "handle", "process", "result", "value"}
 
 
-def analyze(files):
+def _py_files(repo, limit=3000):
+    n = 0
+    for root, dirs, names in os.walk(repo):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.endswith(".egg-info")]
+        for nm in names:
+            if nm.endswith(".py"):
+                n += 1
+                if n > limit: return
+                yield os.path.join(root, nm)
+
+
+def _refs_in_file(path, wanted):
+    """Name-based references (calls, attribute uses, imports) to wanted names in one Python file."""
+    try:
+        if os.path.getsize(path) > 1_000_000: return {}
+        tree = ast.parse(open(path, encoding="utf-8", errors="replace").read())
+    except (SyntaxError, OSError, ValueError):
+        return {}
+    hits = {}
+    for node in ast.walk(tree):
+        name = None
+        if isinstance(node, ast.Name): name = node.id
+        elif isinstance(node, ast.Attribute): name = node.attr
+        elif isinstance(node, ast.ImportFrom):
+            for a in node.names:
+                if a.name in wanted: hits.setdefault(a.name, []).append(node.lineno)
+            continue
+        if name in wanted:
+            hits.setdefault(name, []).append(node.lineno)
+    return hits
+
+
+def _impact(files, briefs, repo):
+    """For Python symbols removed or changed, list references in repo files that are NOT part of this diff.
+    Name-based (no type resolution): it can over-match common names and misses dynamic use."""
+    repo = os.path.abspath(repo)
+    in_diff = {os.path.normpath(os.path.join(repo, fd.path)) for fd in files}
+    wanted = {}
+    for fd, b in zip(files, briefs):
+        if not fd.path.endswith(".py") or fd.is_new: continue
+        for n in b["symbols_removed"]:
+            if not n.startswith("test_"): wanted.setdefault(n, []).append((fd.path, "removed"))
+        for n in b["symbols_touched"]:
+            if re.fullmatch(r"[A-Za-z_]\w*", n) and not n.startswith("test_"): wanted.setdefault(n, []).append((fd.path, "changed"))
+    wanted = {n: v for n, v in wanted.items() if not n.startswith("__")}
+    if not wanted: return
+    found = {n: [] for n in wanted}
+    for p in _py_files(repo):
+        if os.path.normpath(p) in in_diff: continue
+        for n, lines in _refs_in_file(p, set(wanted)).items():
+            found[n].append((os.path.relpath(p, repo), lines[0], len(lines)))
+    for fd, b in zip(files, briefs):
+        imp = []
+        for n, srcs in wanted.items():
+            for path, how in srcs:
+                if path != fd.path: continue
+                refs = found[n]
+                if not refs: 
+                    if how == "removed": imp.append({"symbol": n, "how": how, "refs": [], "files": 0})
+                    continue
+                imp.append({"symbol": n, "how": how, "files": len(refs), "common_name": n in COMMON_NAMES,
+                            "refs": [f"{r}:{ln}" for r, ln, _ in refs[:4]]})
+        if imp:
+            b["impact"] = imp
+            for i in imp:
+                if i["how"] == "removed" and i["files"] and not i.get("common_name"):
+                    b["flags"].append(("still_used", f"removed {i['symbol']} is still referenced in {i['files']} file(s) outside this diff, e.g. {i['refs'][0]}"))
+
+
+FLAG_ORDER = {"secret": 0, "still_used": 1, "test_deleted": 1, "risky": 2, "untested": 3, "debug": 4}
+
+
+def analyze(files, repo=None):
     """Turn FileDiffs into a brief: per-file summary + risk flags."""
     briefs, flags = [], []
     for fd in files:
@@ -210,6 +284,9 @@ def analyze(files):
             b["flags"].append(("test_deleted", "test file deleted"))
         briefs.append(b)
     summary, _ = _test_awareness(files, briefs)
+    if repo and os.path.isdir(repo):
+        _impact(files, briefs, repo)
+        summary["impact_checked"] = True
     for b in briefs:
         b["flags"] = b["flags"][:6]
         for kind, msg in b["flags"]:
@@ -238,6 +315,12 @@ def render_text(briefs, flags):
         if b["deps_removed"]: out.append(f"  dependencies removed: {', '.join(b['deps_removed'])}")
         if b["env_keys"]: out.append(f"  config/env keys touched (values hidden): {', '.join(b['env_keys'])}")
         if b["notes"]: out.append(f"  {b['notes']} new TODO/FIXME note(s)")
+        for i in b.get("impact", []):
+            if i["files"]:
+                note = " (common name, may over-match)" if i.get("common_name") else ""
+                out.append(f"  impact: {i['how']} {i['symbol']} is referenced in {i['files']} other file(s): {', '.join(i['refs'])}{note}")
+            else:
+                out.append(f"  impact: removed {i['symbol']} has no references in the rest of the repo")
         if b.get("tests"): out.append(f"  matching test change: {', '.join(b['tests'])}")
         for _, msg in b["flags"]: out.append(f"  ! {msg}")
         out.append("")
@@ -303,10 +386,14 @@ def main(argv):
                 opts["html_out"] = argv[i + 1]; i += 1
         elif a.startswith("--html="):
             opts["html"] = True; opts["html_out"] = a.split("=", 1)[1]
+        elif a == "--repo":
+            opts["repo"] = argv[i + 1]; i += 1
+        elif a.startswith("--repo="):
+            opts["repo"] = a.split("=", 1)[1]
         elif a == "--json":
             opts["json"] = True
         elif a in ("-h", "--help"):
-            print(__doc__ or ""); print("usage: diffbrief.py [input.diff] [--json] [--html [out.html]]  (reads stdin when no input file)")
+            print(__doc__ or ""); print("usage: diffbrief.py [input.diff] [--json] [--html [out.html]] [--repo DIR]  (reads stdin when no input file)")
             return 0
         else:
             pos.append(a)
@@ -320,7 +407,8 @@ def main(argv):
     files = parse_diff(text)
     if not files:
         print("diffbrief: no unified diff found on input", file=sys.stderr); return 2
-    briefs, flags = analyze(files)
+    repo = opts.get("repo") or ("." if os.path.isdir(".git") else None)
+    briefs, flags = analyze(files, repo)
     if "json" in opts:
         print(json.dumps({"files": briefs, "summary": getattr(analyze, "summary", {}), "flags": [{"path": p, "kind": k, "msg": m} for p, k, m in flags]}, indent=2)); return 0
     if "html" in opts:

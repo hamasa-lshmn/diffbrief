@@ -1,0 +1,13 @@
+diff --git a/src/click/_compat.py b/src/click/_compat.py
+index 0e5e7a5..a47a52f 100644
+--- a/src/click/_compat.py
++++ b/src/click/_compat.py
+@@ -488,8 +488,6 @@ class _AtomicFile:
+         return repr(self._f)
+ 
+ 
+-def strip_ansi(value: str) -> str:
+-    return _ansi_re.sub("", value)
+ 
+ 
+ def _is_jupyter_kernel_output(stream: t.IO[t.Any]) -> bool:

@@ -231,3 +231,30 @@ def test_docs_only_change_not_flagged():
     text = "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1,2 @@\n+hello\n"
     briefs, flags = d.analyze(d.parse_diff(text))
     assert not flags
+
+
+def test_impact_removed_symbol_still_used(tmp_path):
+    (tmp_path / "lib.py").write_text("def other():\n    return 1\n")
+    (tmp_path / "app.py").write_text("from lib import helper\n\nprint(helper())\n")
+    (tmp_path / "svc").mkdir()
+    (tmp_path / "svc" / "run.py").write_text("import lib\nlib.helper()\n")
+    diff = ("diff --git a/lib.py b/lib.py\n--- a/lib.py\n+++ b/lib.py\n@@ -1,5 +1,2 @@\n"
+            "-def helper():\n-    return 2\n-\n def other():\n     return 1\n")
+    briefs, flags = d.analyze(d.parse_diff(diff), str(tmp_path))
+    imp = briefs[0]["impact"][0]
+    assert imp["symbol"] == "helper" and imp["files"] == 2
+    assert any(k == "still_used" for _, k, _ in flags)
+
+
+def test_impact_removed_symbol_unused(tmp_path):
+    (tmp_path / "lib.py").write_text("def other():\n    return 1\n")
+    diff = ("diff --git a/lib.py b/lib.py\n--- a/lib.py\n+++ b/lib.py\n@@ -1,5 +1,2 @@\n"
+            "-def helper():\n-    return 2\n-\n def other():\n     return 1\n")
+    briefs, flags = d.analyze(d.parse_diff(diff), str(tmp_path))
+    assert briefs[0]["impact"][0]["files"] == 0
+    assert not any(k == "still_used" for _, k, _ in flags)
+
+
+def test_no_repo_means_no_impact():
+    briefs, _ = d.analyze(d.parse_diff(SRC_NO_TEST))
+    assert "impact" not in briefs[0]
