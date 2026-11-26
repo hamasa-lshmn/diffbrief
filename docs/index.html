@@ -1,91 +1,137 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;900&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>diffbrief — turn a git diff into a review brief</title>
-<meta name="description" content="diffbrief reads a git diff and gives you a short human review brief: symbols, imports, dependency changes, and risk flags. Offline, deterministic, no API key.">
+<title>diffbrief: turn a git diff into a review brief</title>
+<meta name="description" content="diffbrief reads a git diff and tells a reviewer what changed and what to look at first: symbols, imports, dependencies, tests, impact and risk flags. Offline, deterministic, no API key.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Mono:wght@400;500&family=Figtree:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-:root{--head:'Red Hat Display',system-ui,sans-serif;--bg:#0d1117;--card:#161b22;--line:#30363d;--text:#e6edf3;--mut:#8b949e;--arabic:'Red Hat Text',sans-serif;--acc:#58a6ff;--ok:#3fb950;--warn:#ffa198}
+:root{--paper:#f3efe4;--card:#fbf8f0;--ink:#1c1b18;--mut:#5b574c;--line:#d8d1bf;--pencil:#c8341b;--hl:#f5d547;--ok:#2e6b3b;
+--serif:'Instrument Serif',Georgia,'Times New Roman',serif;--mono:'DM Mono',ui-monospace,SFMono-Regular,Menlo,monospace;--sans:'Figtree',system-ui,sans-serif;
+--ease:cubic-bezier(.16,1,.3,1);--spring:cubic-bezier(.22,1.36,.32,1)}
 *{box-sizing:border-box}
-body{font-family:'Red Hat Text',system-ui,sans-serif;background:var(--bg);color:var(--text);margin:0;line-height:1.65}
-.wrap{max-width:880px;margin:0 auto;padding:0 20px}
-header{padding:56px 0 28px}
-h1{font-family:var(--head);font-size:clamp(2rem,7vw,2.9rem);letter-spacing:-.01em;margin:0 0 10px}
-h1 .tag-gh{font-size:.8rem;vertical-align:middle}
-.lede{color:var(--mut);font-size:1.1rem;max-width:640px}
-pre{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;overflow-x:auto;font-size:.92rem}
-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
-.btn{display:inline-block;background:#1f6feb;color:#fff;text-decoration:none;border-radius:8px;padding:10px 20px;margin:6px 8px 6px 0;font-weight:600}
-.btn.alt{background:transparent;border:1px solid var(--line);color:var(--text)}
-:focus-visible{outline:2px solid var(--acc);outline-offset:2px;border-radius:6px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin:26px 0}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
-.card h3{margin:0 0 6px;font-size:1rem;color:var(--acc)}
-.card p{margin:0;color:var(--mut);font-size:.94rem}
-section{padding:22px 0}
-h2{font-size:1.3rem;border-bottom:1px solid var(--line);padding-bottom:8px}
-.warn-box{border:1px solid #f8514966;background:#f8514914;border-radius:10px;padding:14px 18px;color:var(--warn)}
-footer{color:var(--mut);font-size:.88rem;padding:30px 0 50px;border-top:1px solid var(--line);margin-top:30px}
-a{color:var(--acc)}
-
-/* design tokens: motion */
-:root{--ease-spring:cubic-bezier(.22,1.36,.32,1);--ease-out:cubic-bezier(.16,1,.3,1);--dur-m:.55s;--dur-s:.8s}
-/* Arabic: real family, no letter-spacing, taller lines */
-[dir="rtl"],[lang="ar"]{font-family:var(--arabic);letter-spacing:0;line-height:1.75}
-/* one orchestrated entrance: staggered hero reveal */
-@keyframes rise{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:translateY(0)}}
-header>*{animation:rise var(--dur-s) var(--ease-out) both}
-header>*:nth-child(1){animation-delay:.05s}header>*:nth-child(2){animation-delay:.15s}header>*:nth-child(3){animation-delay:.25s}header>*:nth-child(4){animation-delay:.34s}header>*:nth-child(5){animation-delay:.42s}
-/* micro-interactions */
-.btn{transition:transform .2s var(--ease-spring),box-shadow .2s var(--ease-out)}
-.btn:hover{transform:translateY(-2px)}.btn:active{transform:translateY(0) scale(.97)}
-.card{transition:border-color .25s var(--ease-out),transform .25s var(--ease-out)}
-.card:hover{border-color:var(--acc);transform:translateY(-2px)}
-@media (prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);font:400 1.05rem/1.65 var(--sans);-webkit-font-smoothing:antialiased}
+.wrap{max-width:1040px;margin-inline:auto;padding-inline:22px}
+.top{display:flex;justify-content:space-between;align-items:center;padding-block:20px;border-bottom:2px solid var(--ink)}
+.logo{font:400 1.7rem/1 var(--serif);text-decoration:none;color:var(--ink)}
+.top nav a{font:500 .8rem var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--ink);text-decoration:none;margin-inline-start:18px;display:inline-block;min-height:44px;line-height:44px}
+.top nav a:hover{color:var(--pencil)}
+.hero{display:grid;grid-template-columns:1.15fr 1fr;gap:40px;padding-block:56px 40px;align-items:start}
+.kicker{font:500 .78rem/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--mut)}
+h1{font:400 clamp(2.8rem,8vw,5.4rem)/.96 var(--serif);margin:.5rem 0 1rem;letter-spacing:-.02em}
+h1 em{font-style:italic;position:relative;white-space:nowrap}
+h1 em svg{position:absolute;inset-inline:-4%;bottom:-.14em;width:108%;height:.34em;overflow:visible}
+h1 em path{fill:none;stroke:var(--pencil);stroke-width:5;stroke-linecap:round;stroke-dasharray:420;stroke-dashoffset:420;animation:draw 1s .55s var(--ease) forwards}
+.lede{font-size:1.15rem;max-width:34rem;color:var(--mut);margin:0 0 24px}
+.cmd{display:flex;align-items:stretch;border:2px solid var(--ink);background:var(--card);max-width:34rem}
+.cmd code{flex:1;padding:12px 14px;font:500 .9rem var(--mono);overflow-x:auto;white-space:nowrap}
+.cmd button{min-width:44px;min-height:44px;border:0;border-inline-start:2px solid var(--ink);background:var(--ink);color:var(--paper);font:500 .78rem var(--mono);letter-spacing:.08em;text-transform:uppercase;cursor:pointer;padding:0 16px;transition:background .2s var(--ease)}
+.cmd button:hover{background:var(--pencil)}
+.cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:20px}
+.btn{display:inline-flex;align-items:center;min-height:44px;padding:0 20px;font:500 .85rem var(--mono);letter-spacing:.06em;text-transform:uppercase;text-decoration:none;border:2px solid var(--ink);color:var(--ink);background:transparent;transition:transform .2s var(--spring),box-shadow .2s var(--ease)}
+.btn.solid{background:var(--ink);color:var(--paper)}
+.btn:hover{transform:translate(-2px,-2px);box-shadow:4px 4px 0 var(--pencil)}
+.btn:active{transform:none;box-shadow:none}
+.proof{background:var(--card);border:2px solid var(--ink);box-shadow:8px 8px 0 var(--ink);transform:rotate(.6deg);font:400 .86rem/1.55 var(--mono)}
+.proof .bar{display:flex;justify-content:space-between;padding:8px 14px;border-bottom:2px solid var(--ink);background:var(--paper);font-weight:500;font-size:.75rem;letter-spacing:.08em;text-transform:uppercase}
+.proof .body{padding:14px 16px}
+.proof .f{font-weight:500;margin-top:10px}
+.proof .a{color:var(--ok)}.proof .d{color:var(--pencil)}
+.proof .flag{display:block;margin-top:6px;color:var(--pencil);font-weight:500;text-decoration:underline wavy var(--pencil) 1px;text-underline-offset:4px}
+.proof .hl{background:linear-gradient(transparent 60%,rgba(245,213,71,.75) 60%)}
+.proof .m{color:var(--mut)}
+section{padding-block:44px;border-top:2px solid var(--ink)}
+h2{font:400 clamp(1.9rem,5vw,2.8rem)/1.05 var(--serif);margin:0 0 22px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:0;border:2px solid var(--ink);background:var(--card)}
+.cell{padding:20px 20px 22px;border-inline-end:1px solid var(--ink);border-bottom:1px solid var(--ink);margin:0 -1px -1px 0;transition:background .25s var(--ease)}
+.cell:hover{background:#fff7d1}
+.cell .n{font:400 2.3rem/1 var(--serif);color:var(--pencil)}
+.cell h3{font:400 1.45rem/1.15 var(--serif);margin:6px 0 6px}
+.cell p{margin:0;color:var(--mut);font-size:.96rem}
+.limits{display:grid;grid-template-columns:1fr 1fr;gap:28px}
+.limits ul{margin:0;padding-inline-start:1.1rem}
+.limits li{margin:6px 0}
+.say{border-inline-start:4px solid var(--pencil);padding:4px 0 4px 16px;font:400 1.4rem/1.3 var(--serif);max-width:40rem}
+footer{border-top:2px solid var(--ink);padding-block:26px 50px;font:400 .85rem var(--mono);color:var(--mut)}
+footer a,.limits a{color:var(--ink)}
+:focus-visible{outline:3px solid var(--pencil);outline-offset:3px}
+@keyframes draw{to{stroke-dashoffset:0}}
+@keyframes rise{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+.hero>div:first-child>*{animation:rise .8s var(--ease) both}
+.hero>div:first-child>*:nth-child(2){animation-delay:.08s}.hero>div:first-child>*:nth-child(3){animation-delay:.16s}.hero>div:first-child>*:nth-child(4){animation-delay:.24s}.hero>div:first-child>*:nth-child(5){animation-delay:.32s}
+.proof{animation:rise .9s .25s var(--ease) both}
+@media (max-width:820px){.hero{grid-template-columns:1fr;padding-block:36px 24px}.limits{grid-template-columns:1fr}.proof{transform:none;box-shadow:5px 5px 0 var(--ink)}}
+@media (prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}h1 em path{stroke-dashoffset:0}}
 </style>
 </head>
 <body>
 <div class="wrap">
-<header>
-<h1>diffbrief</h1>
-<p class="lede">For reviewers and teams drowning in AI-written pull requests: diffbrief turns a git diff into a short human review brief - what changed, and what to look at first. Offline, deterministic, no API key, no LLM.</p>
-<p>
-<a class="btn" href="https://github.com/mohamed-elshamy-ai/diffbrief">GitHub</a>
-<a class="btn alt" href="report.html">See a real report</a>
-</p>
-</header>
+<div class="top"><a class="logo" href="#">diffbrief</a><nav><a href="report.html">Sample report</a><a href="https://github.com/mohamed-elshamy-ai/diffbrief">GitHub</a></nav></div>
+
+<div class="hero">
+<div>
+<div class="kicker">git diff in, review brief out</div>
+<h1>What changed, and what do I <em>look at first?<svg viewBox="0 0 400 24" preserveAspectRatio="none" aria-hidden="true"><path d="M4 14 C60 4, 120 22, 190 12 S320 6, 396 14"/></svg></em></h1>
+<p class="lede">AI assistants write pull requests faster than anyone can read them. diffbrief reads the diff and gives the reviewer a short brief: the functions that moved, the tests that did not, the callers that are still using what was removed, and the lines that deserve a second look. Offline. No API key. No model.</p>
+<div class="cmd"><code id="cmd">git diff main...HEAD | python3 diffbrief.py --repo .</code><button type="button" id="copy" aria-label="Copy command">Copy</button></div>
+<div class="cta"><a class="btn solid" href="report.html">See a real report</a><a class="btn" href="https://github.com/mohamed-elshamy-ai/diffbrief">View on GitHub</a></div>
+</div>
+<aside class="proof" aria-label="Example output">
+<div class="bar"><span>brief / pallets/click</span><span>6 files +174 &minus;141</span></div>
+<div class="body">
+<div class="m">tests: 6 new, 2 source files with a matching test change</div>
+<div class="f">src/click/_textwrap.py <span class="a">+8</span> <span class="d">&minus;94</span></div>
+<div class="m">&minus; _handle_long_word, _truncate_visible</div>
+<div class="m">~ _wrap_chunks &nbsp; imports &minus; ._compat</div>
+<div class="m"><span class="hl">test: tests/test_compat.py</span></div>
+<div class="f">src/click/_compat.py <span class="d">(constructed example)</span></div>
+<span class="flag">removed strip_ansi is still referenced in 5 files</span>
+<div class="m">signal: imported but never used</div>
+</div>
+</aside>
+</div>
+
 <section>
-<h2>What you get</h2>
+<h2>Four questions a reviewer asks first</h2>
 <div class="grid">
-<div class="card"><h3>Structure, not noise</h3><p>Functions and classes added, removed, or touched. Imports added and removed. Python and JavaScript/TypeScript.</p></div>
-<div class="card"><h3>Dependency changes</h3><p>New, upgraded, and dropped packages from package.json, requirements.txt, pyproject.toml, go.mod, Cargo.toml.</p></div>
-<div class="card"><h3>Risk flags</h3><p>Possible secrets (always masked), leftover print/console.log, eval and other risky calls, new TODOs, deleted test files.</p></div>
-<div class="card"><h3>Review-first list</h3><p>The flagged files up front, so a human starts where it matters instead of line one of three thousand.</p></div>
+<div class="cell"><div class="n">1</div><h3>What actually moved?</h3><p>Functions and classes added, removed or touched, plus imports and dependency changes. Python and JavaScript/TypeScript.</p></div>
+<div class="cell"><div class="n">2</div><h3>Did a test change with it?</h3><p>Logic changed with no matching test change in the diff gets flagged. It says "in this diff", never "untested".</p></div>
+<div class="cell"><div class="n">3</div><h3>What else calls this?</h3><p>For Python, a removed or changed symbol is looked up in the rest of your checkout. Still referenced? You hear about it.</p></div>
+<div class="cell"><div class="n">4</div><h3>Where should I slow down?</h3><p>Masked secrets, risky calls, leftover debug lines, swallowed errors and placeholders, ranked at the top.</p></div>
 </div>
 </section>
 
 <section>
-<h2>One command</h2>
-<pre><code>git diff main...HEAD | python3 diffbrief.py</code></pre>
-<p>One stdlib-only Python file. Copy it into any repo, or <code>pip install -e .</code> for a <code>diffbrief</code> command.</p>
-</section>
-
-
-
-<section>
-<h2>Real output</h2>
-<p>The <a href="report.html">demo report</a> is generated from a real commit in <a href="https://github.com/pallets/click/commit/a46a95c733">pallets/click</a> — not a mockup. The same diff is in the repo as <code>sample-click.diff</code> so you can reproduce it.</p>
+<div class="say">It is the first 30 seconds of a review. It is never the last.</div>
 </section>
 
 <section>
-<h2>Honest limits</h2>
-<div class="warn-box">diffbrief reads the structure of a diff, not the intent of the code. Heuristics miss things: an obfuscated secret, a rename that looks like add + remove. It is the first 30 seconds of a review, never the last. Review the code before you trust it.</div>
-</section>
-
-<footer>
-<p>MIT license · <a href="https://github.com/mohamed-elshamy-ai/diffbrief">Source on GitHub</a> · Made by <a href="https://github.com/mohamed-elshamy-ai">Mohamed Elshamy</a></p>
-</footer>
+<h2>Plain limits</h2>
+<div class="limits">
+<ul>
+<li>It reads structure, not intent. It does not run your code or your tests.</li>
+<li>Impact analysis matches names, not types. Common names over-match and dynamic calls are invisible.</li>
+<li>Signals such as swallowed errors are hints. They do not tell you who or what wrote the code.</li>
+</ul>
+<ul>
+<li>Language support: symbols for Python and JS/TS, impact for Python only.</li>
+<li>Tested on <a href="https://github.com/pallets/click/commit/a46a95c733">a real pallets/click commit</a> and a constructed change, both in the repo.</li>
+<li>One stdlib-only Python file. MIT license.</li>
+</ul>
 </div>
+</section>
+
+<footer>MIT license &middot; <a href="https://github.com/mohamed-elshamy-ai/diffbrief">Source on GitHub</a> &middot; Built by Mohamed Elshamy</footer>
+</div>
+<script>
+document.getElementById('copy').addEventListener('click',function(){
+  var b=this,t=document.getElementById('cmd').textContent;
+  (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){b.textContent='Copied'},function(){var r=document.createRange();r.selectNodeContents(document.getElementById('cmd'));var s=getSelection();s.removeAllRanges();s.addRange(r);b.textContent='Selected'});
+  setTimeout(function(){b.textContent='Copy'},1600);
+});
+</script>
 </body>
 </html>

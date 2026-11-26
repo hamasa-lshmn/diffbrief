@@ -418,44 +418,109 @@ def render_text(briefs, flags):
     return "\n".join(out).rstrip() + "\n"
 
 
-STYLE = """body{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;max-width:920px;margin:0 auto;padding:32px 18px;line-height:1.6}
-h1{font-size:1.5rem}h2{font-size:1.05rem;color:#7ee787;margin:26px 0 6px}.card{background:#161b22;border:1px solid #30363d;border-radius:10px;padding:14px 18px;margin:10px 0}
-.tag{display:inline-block;background:#1f6feb33;color:#58a6ff;border:1px solid #1f6feb66;border-radius:20px;padding:1px 10px;font-size:.8rem;margin:2px}
-.warn{background:#f8514922;color:#ffa198;border-color:#f8514966}.add{color:#3fb950}.del{color:#f85149}.mut{color:#d29922}
-.stats{display:flex;gap:14px;flex-wrap:wrap;margin:10px 0}.stat{background:#161b22;border:1px solid #30363d;border-radius:10px;padding:10px 16px}
-code{background:#21262d;border-radius:4px;padding:1px 5px;font-size:.9em}ul{margin:4px 0;padding-left:20px}.foot{color:#8b949e;font-size:.85rem;margin-top:34px}"""
+STYLE = """
+:root{--paper:#f3efe4;--card:#fbf8f0;--ink:#1c1b18;--mut:#5b574c;--line:#d8d1bf;--pencil:#c8341b;--hl:#f5d547;--ok:#2e6b3b;
+--serif:'Instrument Serif',Georgia,'Times New Roman',serif;--mono:'DM Mono',ui-monospace,SFMono-Regular,Menlo,monospace;--sans:'Figtree',system-ui,sans-serif;
+--ease:cubic-bezier(.16,1,.3,1);--spring:cubic-bezier(.22,1.36,.32,1)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:400 1rem/1.6 var(--sans);-webkit-font-smoothing:antialiased}
+.sheet{max-width:960px;margin-inline:auto;padding:40px 22px 60px}
+.kicker{font:500 .78rem/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--mut)}
+h1{font:400 clamp(2.6rem,9vw,4.6rem)/.98 var(--serif);margin:.4rem 0 .2rem;letter-spacing:-.015em}
+h1 em{font-style:italic;color:var(--pencil)}
+.src{font:400 .85rem var(--mono);color:var(--mut);margin:0 0 22px}
+.ledger{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));border:2px solid var(--ink);margin:18px 0 30px;background:var(--card)}
+.ledger div{padding:12px 16px;border-inline-end:1px solid var(--line)}
+.ledger div:last-child{border-inline-end:0}
+.ledger b{display:block;font:400 2rem/1.1 var(--serif)}
+.ledger span{font:500 .72rem var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--mut)}
+.add{color:var(--ok)}.del{color:var(--pencil)}
+h2{font:400 1.7rem/1.1 var(--serif);margin:34px 0 12px;display:flex;align-items:baseline;gap:12px}
+h2:after{content:"";flex:1;border-bottom:1px solid var(--ink);transform:translateY(-.35em)}
+.first{counter-reset:n;list-style:none;margin:0;padding:0;border:2px solid var(--pencil);background:var(--card)}
+.first li{counter-increment:n;display:grid;grid-template-columns:2.4rem 1fr;gap:6px;padding:12px 16px;border-bottom:1px dashed var(--line)}
+.first li:last-child{border-bottom:0}
+.first li:before{content:counter(n);font:400 1.6rem/1 var(--serif);color:var(--pencil)}
+.first code{font:500 .86rem var(--mono)}
+.first .why{display:block;color:var(--mut);font-size:.92rem}
+.clear{border:2px solid var(--ok);background:var(--card);padding:12px 16px;color:var(--ok);font-weight:600}
+.file{background:var(--card);border:1px solid var(--ink);margin:14px 0;display:grid;grid-template-columns:1fr;transition:transform .25s var(--ease),box-shadow .25s var(--ease)}
+.file:hover{transform:translate(-2px,-2px);box-shadow:4px 4px 0 var(--ink)}
+.file>header{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:baseline;padding:10px 16px;border-bottom:1px solid var(--ink);background:var(--paper)}
+.file .path{font:500 .92rem var(--mono);overflow-wrap:anywhere}
+.stamp{font:500 .68rem var(--mono);letter-spacing:.1em;text-transform:uppercase;border:1px solid var(--ink);padding:2px 7px}
+.file .nums{margin-inline-start:auto;font:500 .85rem var(--mono)}
+.rows{padding:10px 16px 14px;display:grid;gap:7px}
+.row{display:grid;grid-template-columns:8.5rem 1fr;gap:10px;font-size:.93rem}
+.row>span:first-child{font:500 .74rem var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--mut);padding-top:3px}
+.chip{display:inline-block;font:400 .84rem var(--mono);background:var(--paper);border:1px solid var(--line);padding:0 7px;margin:2px 4px 2px 0}
+.chip.a:before{content:"+ ";color:var(--ok)}.chip.r:before{content:"\u2212 ";color:var(--pencil)}.chip.c:before{content:"~ ";color:var(--mut)}
+.note{font-weight:500;background:linear-gradient(transparent 62%,rgba(245,213,71,.7) 62%);padding:0 2px}
+.red{color:var(--pencil);font-weight:600;text-decoration:underline wavy var(--pencil) 1px;text-underline-offset:4px}
+.sig{color:var(--mut);font-style:italic}
+.foot{margin-top:40px;padding-top:14px;border-top:2px solid var(--ink);font:400 .85rem var(--mono);color:var(--mut)}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.sheet>*{animation:rise .7s var(--ease) both}
+.sheet>*:nth-child(2){animation-delay:.06s}.sheet>*:nth-child(3){animation-delay:.12s}.sheet>*:nth-child(4){animation-delay:.18s}.sheet>*:nth-child(5){animation-delay:.24s}.sheet>*:nth-child(n+6){animation-delay:.3s}
+:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+@media (max-width:560px){.row{grid-template-columns:1fr;gap:2px}.ledger div{border-inline-end:0;border-bottom:1px solid var(--line)}}
+@media (prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
+"""
 
 
 def render_html(briefs, flags, source=""):
     ta = sum(b["added"] for b in briefs); tr = sum(b["removed"] for b in briefs)
     e = html_mod.escape
+    sm = getattr(analyze, "summary", {}) or {}
     cards = []
     for b in briefs:
         rows = []
-        for key, label, cls in (("symbols_added", "added", "add"), ("symbols_removed", "removed", "del"), ("symbols_touched", "changed", "mut")):
-            if b[key]: rows.append(f"<div><span class='{cls}'>{label}:</span> " + ", ".join(f"<code>{e(s)}</code>" for s in b[key]) + "</div>")
-        if b["imports_added"]: rows.append(f"<div><span class='add'>imports added:</span> {e(', '.join(b['imports_added']))}</div>")
-        if b["imports_removed"]: rows.append(f"<div><span class='del'>imports removed:</span> {e(', '.join(b['imports_removed']))}</div>")
-        if b["deps_added"]: rows.append(f"<div><span class='add'>dependencies added:</span> {e(', '.join(k + ('@' + v if v else '') for k, v in b['deps_added'].items()))}</div>")
-        if b["deps_removed"]: rows.append(f"<div><span class='del'>dependencies removed:</span> {e(', '.join(b['deps_removed']))}</div>")
-        if b["env_keys"]: rows.append(f"<div><span class='mut'>config/env keys touched (values hidden):</span> {e(', '.join(b['env_keys']))}</div>")
-        if b["notes"]: rows.append(f"<div class='mut'>{b['notes']} new TODO/FIXME note(s)</div>")
-        for _, msg in b["flags"]: rows.append(f"<div class='warn tag'>! {e(msg)}</div>")
-        cards.append(f"<div class='card'><b>{e(b['path'])}</b> <span class='tag'>{e(b['kind'])}</span> "
-                     f"<span class='add'>+{b['added']}</span> <span class='del'>-{b['removed']}</span>{''.join(rows)}</div>")
-    review = ""
+        def row(label, inner): rows.append(f"<div class='row'><span>{label}</span><span>{inner}</span></div>")
+        for key, label, cls in (("symbols_added", "added", "a"), ("symbols_removed", "removed", "r"), ("symbols_touched", "changed", "c")):
+            if b[key]: row(label, "".join(f"<span class='chip {cls}'>{e(x)}</span>" for x in b[key]))
+        if b["imports_added"]: row("imports +", e(", ".join(b["imports_added"])))
+        if b["imports_removed"]: row("imports \u2212", e(", ".join(b["imports_removed"])))
+        if b["deps_added"]: row("deps added", e(", ".join(k + ("@" + v if v else "") for k, v in b["deps_added"].items())))
+        if b["deps_removed"]: row("deps removed", e(", ".join(b["deps_removed"])))
+        if b["env_keys"]: row("config keys", e(", ".join(b["env_keys"])) + " <span class='sig'>(values hidden)</span>")
+        if b["notes"]: row("notes", f"{b['notes']} new TODO/FIXME")
+        if b.get("tests"): row("tests", "<span class='chip'>" + "</span><span class='chip'>".join(e(t) for t in b["tests"]) + "</span>")
+        for i in b.get("impact", []):
+            if i["files"]:
+                more = " <span class='sig'>(common name, may over-match)</span>" if i.get("common_name") else ""
+                row("impact", f"{e(i['how'])} <b>{e(i['symbol'])}</b> still referenced in {i['files']} other file(s): " + e(", ".join(i["refs"])) + more)
+            else:
+                row("impact", f"removed <b>{e(i['symbol'])}</b>: no references in the rest of the repo")
+        for kind, msg in b["flags"]:
+            if kind == "signal": row("signal", f"<span class='sig'>{e(msg[8:])}</span>")
+            elif kind == "untested": row("tests", f"<span class='note'>{e(msg)}</span>")
+            else: row("flag", f"<span class='red'>{e(msg)}</span>")
+        body = f"<div class='rows'>{''.join(rows)}</div>" if rows else ""
+        cards.append(f"<article class='file'><header><span class='path'>{e(b['path'])}</span> <span class='stamp'>{e(b['kind'])}</span>"
+                     f"<span class='nums'><span class='add'>+{b['added']}</span> <span class='del'>\u2212{b['removed']}</span></span></header>{body}</article>")
     if flags:
-        review = "<h2>Review first</h2><ul>" + "".join(f"<li><code>{e(p)}</code> {e(m)}</li>" for p, _, m in flags[:8]) + "</ul>"
-    return f"""<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>diffbrief report</title><style>{STYLE}</style></head><body>
-<h1>diffbrief report</h1>
-<div class=stats><div class=stat><b>{len(briefs)}</b> file(s)</div><div class=stat><span class=add>+{ta}</span> added</div><div class=stat><span class=del>-{tr}</span> removed</div></div>
-{f'<p>Source: <code>{e(source)}</code></p>' if source else ''}
+        items = "".join(f"<li><code>{e(p)}</code><span class='why'>{e(m[8:] if m.startswith('signal: ') else m)}</span></li>" for p, _, m in flags[:8])
+        review = f"<h2>Look at first</h2><ol class='first'>{items}</ol>"
+    else:
+        review = "<h2>Look at first</h2><div class='clear'>Nothing flagged. That is not a clean bill of health, only that none of the checks fired.</div>"
+    tests = ""
+    if sm:
+        tests = (f"<div><b>{sm.get('tests_added', 0)}</b><span>new tests</span></div>"
+                 f"<div><b>{sm.get('source_files_without', 0)}</b><span>source files without a test change</span></div>")
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>diffbrief report</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Mono:wght@400;500&family=Figtree:wght@400;500;600&display=swap" rel="stylesheet">
+<style>{STYLE}</style></head><body><main class="sheet">
+<div class="kicker">diffbrief / review brief</div>
+<h1>What changed, and <em>what first?</em></h1>
+{f'<p class="src">source: {e(source)}</p>' if source else ''}
+<div class="ledger"><div><b>{len(briefs)}</b><span>files</span></div><div><b class="add">+{ta}</b><span>added</span></div><div><b class="del">\u2212{tr}</b><span>removed</span></div>{tests}</div>
 {review}
 <h2>Files</h2>
 {''.join(cards)}
-<p class=foot>Generated by diffbrief - deterministic heuristic summary, no LLM. It reads structure, not intent. Review the code before you trust it.</p>
-</body></html>"""
+<p class="foot">Generated by diffbrief. Deterministic heuristics, no LLM. It reads the structure of the diff, not the intent of the code. Signals are review hints, not findings.</p>
+</main></body></html>"""
 
 
 def brief_text(diff_text, source=""):
