@@ -85,16 +85,6 @@ Comment a brief on every PR, or fail a build when a possible secret appears:
 
 It does not read code semantics, does not run your tests, and does not replace review. Heuristics can miss things and can flag harmless code (an obfuscated secret, a renamed function that looks add+remove). It is the first 30 seconds of a review, not the last.
 
-## بالعربي
-
-`diffbrief` بيحوّل أي git diff لملخص مراجعة قصير بالإنجليزي: إيه الملفات اللي اتغيّرت، إيه الدوال اللي اتضافت أو اتشالت، هل في dependencies جديدة، وهل في حاجة خطر زي سرّ متكتوب في الكود (بيتخبّى في المخرجات)، أو `print`/`console.log` متنسي، أو ملف اختبارات اتمسح. شغّال أوفلاين، من غير مفتاح API، وملف بايثون واحد بس:
-
-```bash
-git diff main...HEAD | python3 diffbrief.py
-```
-
-الأداة مش بديل للمراجعة، هي أول ٣٠ ثانية فيها.
-
 ## License
 
 MIT — see [LICENSE](LICENSE).
