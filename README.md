@@ -1,7 +1,7 @@
 # diffbrief
 
 [![tests](https://github.com/mohamed-elshamy-ai/diffbrief/actions/workflows/tests.yml/badge.svg)](https://github.com/mohamed-elshamy-ai/diffbrief/actions/workflows/tests.yml)
-![tests-14 passing](https://img.shields.io/badge/tests-23%20passing-brightgreen)
+![tests-14 passing](https://img.shields.io/badge/tests-25%20passing-brightgreen)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Turn a git diff into a short human review brief. Deterministic, offline, no API key, no LLM: it reads the structure of the diff, not the intent of the code.
