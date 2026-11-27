@@ -1,6 +1,6 @@
 # diffbrief
 
-[![tests](https://github.com/mohamed-elshamy-ai/diffbrief/actions/workflows/tests.yml/badge.svg)](https://github.com/mohamed-elshamy-ai/diffbrief/actions/workflows/tests.yml)
+[![tests](https://github.com/Hamasa-ElShamy/diffbrief/actions/workflows/tests.yml/badge.svg)](https://github.com/Hamasa-ElShamy/diffbrief/actions/workflows/tests.yml)
 ![tests-14 passing](https://img.shields.io/badge/tests-25%20passing-brightgreen)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -55,7 +55,7 @@ diffbrief: 6 file(s), +174 -141
 
 The real-commit example above run with `--repo` also reports that nothing else in click referenced the two removed helpers.
 
-Same report as HTML: [live demo](https://mohamed-elshamy-ai.github.io/diffbrief/) (static pre-generated report, nothing runs on your machine).
+Same report as HTML: [live demo](https://hamasa-elshamy.github.io/diffbrief/) (static pre-generated report, nothing runs on your machine).
 
 ## Usage
 
