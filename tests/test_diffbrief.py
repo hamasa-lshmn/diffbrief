@@ -317,4 +317,4 @@ def test_pyproject_keys_are_not_dependencies():
     d = "diff --git a/pyproject.toml b/pyproject.toml\n--- a/pyproject.toml\n+++ b/pyproject.toml\n@@ -1,3 +1,4 @@\n [project]\n+requires-python = \">=3.9\"\n+dependencies = [\n+  \"requests>=2.0\",\n"
     f = diffbrief.parse_diff(d)[0]
     a, r = diffbrief._deps(f)
-    assert a == {"requests": "2.0"} and r == {}
+    assert a == {"requests": ">=2.0"} and r == {}
