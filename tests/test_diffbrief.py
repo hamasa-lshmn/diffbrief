@@ -302,3 +302,19 @@ def test_clean_code_has_no_signals(tmp_path):
     (tmp_path / "a.py").write_text("def add(a, b):\n    return a + b\n")
     briefs, _ = d.analyze(d.parse_diff(clean), str(tmp_path))
     assert "signals" not in briefs[0]
+
+
+def test_bad_inputs_exit_cleanly(tmp_path):
+    import subprocess, sys
+    p = tmp_path / "b.bin"; p.write_bytes(b"\x00\x01\xa0\xff" * 100)
+    for arg in (str(p), str(tmp_path / "missing.diff")):
+        r = subprocess.run([sys.executable, "diffbrief.py", arg], capture_output=True, text=True)
+        assert r.returncode == 2 and "Traceback" not in r.stderr
+
+
+def test_pyproject_keys_are_not_dependencies():
+    import diffbrief
+    d = "diff --git a/pyproject.toml b/pyproject.toml\n--- a/pyproject.toml\n+++ b/pyproject.toml\n@@ -1,3 +1,4 @@\n [project]\n+requires-python = \">=3.9\"\n+dependencies = [\n+  \"requests>=2.0\",\n"
+    f = diffbrief.parse_diff(d)[0]
+    a, r = diffbrief._deps(f)
+    assert a == {"requests": "2.0"} and r == {}

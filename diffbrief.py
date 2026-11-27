@@ -94,12 +94,23 @@ def _deps(fd):
         rx = re.compile(r'"([\w@./-]+)"\s*:\s*"([^"]+)"')
         return ({m.group(1): m.group(2) for l in fd.added if (m := rx.search(l))},
                 {m.group(1): m.group(2) for l in fd.removed if (m := rx.search(l))})
+    if fd.path.endswith("pyproject.toml"):
+        # only quoted requirement strings such as "requests>=2.0", not table keys like requires-python
+        prx = re.compile(r"""^\s*['"]([A-Za-z0-9][A-Za-z0-9_.-]*)(?:\[[^\]]*\])?\s*([<>=!~][^'";]*)?(?:;[^'"]*)?['"]\s*,?\s*$""")
+        def ppk(lines):
+            out = {}
+            for l in lines:
+                m = prx.match(l)
+                if m: out[m.group(1)] = (m.group(2) or "").strip().lstrip("=")
+            return out
+        return ppk(fd.added), ppk(fd.removed)
     rx = re.compile(r"^\s*([A-Za-z0-9_.-]+)\s*([=<>!~]=?[\w.,*]+)?")
+    NOT_DEP = {"name", "version", "edition", "authors", "description", "license", "readme", "module", "go", "require", "replace", "exclude", "include", "keywords", "repository", "homepage"}
     def pkgs(lines):
         out = {}
         for l in lines:
             m = rx.match(l)
-            if m and not l.lstrip().startswith("#") and m.group(1) not in ("import", "from"):
+            if m and not l.lstrip().startswith("#") and m.group(1) not in ("import", "from") and m.group(1) not in NOT_DEP and not l.lstrip().startswith("["):
                 out[m.group(1)] = (m.group(2) or "").lstrip("=")
         return out
     return pkgs(fd.added), pkgs(fd.removed)
@@ -347,7 +358,10 @@ def analyze(files, repo=None):
                 if lang in SYMBOL_RE:
                     m = SYMBOL_RE[lang].match(ctx)
                     if m: name = next((g for g in m.groups() if g), None)
-                if not name and ctx.strip(): name = ctx.strip()[:40]
+                if not name and ctx.strip():
+                    c = ctx.strip()
+                    if not re.match(r"(from|import|#include|use|require)\b", c):
+                        name = c if len(c) <= 40 else c[:40].rsplit(" ", 1)[0] + "…"
                 if name and name not in known and any(k in "+-" for k, _ in lines):
                     touched.append(name); known.add(name)
             b["symbols_touched"] = touched[:8]
@@ -552,12 +566,18 @@ def main(argv):
         else:
             pos.append(a)
         i += 1
-    if pos:
-        text = open(pos[0]).read()
-        source = pos[0]
-    else:
-        text = sys.stdin.read()
-        source = "stdin"
+    try:
+        if pos:
+            with open(pos[0], "rb") as fh: raw = fh.read()
+            source = pos[0]
+        else:
+            raw = sys.stdin.buffer.read()
+            source = "stdin"
+    except OSError as e:
+        print(f"diffbrief: cannot read {pos[0] if pos else 'input'}: {e.strerror or e}", file=sys.stderr); return 2
+    if b"\0" in raw[:4096]:
+        print("diffbrief: input looks like a binary file, not a text diff", file=sys.stderr); return 2
+    text = raw.decode("utf-8", errors="replace")
     files = parse_diff(text)
     if not files:
         print("diffbrief: no unified diff found on input", file=sys.stderr); return 2
@@ -574,7 +594,12 @@ def main(argv):
 
 
 def cli():
-    sys.exit(main(sys.argv))
+    try:
+        sys.exit(main(sys.argv))
+    except BrokenPipeError:
+        try: os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        except Exception: pass
+        sys.exit(0)
 
 
 if __name__ == "__main__":
